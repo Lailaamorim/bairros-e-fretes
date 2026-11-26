@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -18,7 +17,10 @@
                 <span class="brand-subtitle">CONSULTA DE ENTREGAS</span>
             </div>
         </div>
-        <span class="status"><span></span> Sistema de consulta</span>
+        <div class="topbar-actions">
+            <span class="status"><span id="statusDot"></span> <span id="modeLabel">Sistema de consulta</span></span>
+            <button type="button" class="secondary-button admin-button" id="adminToggleBtn">Acesso admin</button>
+        </div>
     </header>
 
     <main class="container">
@@ -52,7 +54,7 @@
                     <span class="eyebrow">RESULTADOS</span>
                     <h2>Locais cadastrados</h2>
                 </div>
-                <button type="button" class="primary-button" id="toggleForm">
+                <button type="button" class="primary-button hidden" id="toggleForm">
                     <span>＋</span> Adicionar local
                 </button>
             </div>
@@ -75,7 +77,7 @@
                     <input
                         type="text"
                         id="district"
-                        placeholder="Ex.: Duque de Caxias"
+                        placeholder="Ex.: Bangu"
                         required
                     >
                 </div>
@@ -87,7 +89,7 @@
                         id="price"
                         min="0"
                         step="0.01"
-                        placeholder="Ex.: 90,00"
+                        placeholder="Ex.: 100,00"
                     >
                 </div>
 
@@ -108,6 +110,37 @@
             </form>
         </section>
     </main>
+
+    <!-- Modal de senha da administradora -->
+    <div class="modal-backdrop hidden" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+        <div class="modal-card">
+            <div class="form-heading">
+                <div>
+                    <span class="eyebrow">ÁREA RESTRITA</span>
+                    <h2 id="authTitle">Senha da administradora</h2>
+                </div>
+                <button type="button" class="close-button" id="closeAuthModal" aria-label="Fechar">×</button>
+            </div>
+
+            <form id="authForm">
+                <div class="field">
+                    <label for="adminPassword">Digite a senha</label>
+                    <input
+                        type="password"
+                        id="adminPassword"
+                        placeholder="••••••••"
+                        autocomplete="current-password"
+                        required
+                    >
+                </div>
+                <p id="authError" class="toast error-text"></p>
+                <div class="form-actions">
+                    <button type="button" class="secondary-button" id="cancelAuthBtn">Cancelar</button>
+                    <button type="submit" class="primary-button">Entrar</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <footer>
         <span>CASAS MOREIRA</span>
