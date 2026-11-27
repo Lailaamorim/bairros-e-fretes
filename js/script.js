@@ -5,6 +5,17 @@
     // CONFIGURAÇÕES E DADOS INICIAIS
     // =====================================
 
+    const SUPABASE_URL = "https://veazltahdruynirhsjxx.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_nN6lbRXstsaoH3h7bZZIqg_ivXFuoCn";
+    const SUPABASE_TABLE = `${SUPABASE_URL}/rest/v1/fretes`;
+
+    const supabaseHeaders = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": `Bearer ${SUPABASE_KEY}`,
+        "Content-Type": "application/json",
+        "Prefer": "return=representation"
+    };
+
     const STORAGE_KEY = "casasMoreiraBairrosFretes_v3";
     const ADMIN_PASSCODE = "CasasMoreira2026"; // Altere para a senha da administradora
 
@@ -278,37 +289,157 @@
     let editingId = null;
     let isAdmin = false;
     let pendingAction = null;
-    let entries = load();
+    let entries = [];
+    let isSeedingCloud = false;
 
     // =====================================
-    // CARREGAR CADASTROS
+    // FUNÇÕES DE BANCO NA NUVEM (SUPABASE)
     // =====================================
 
-    function load() {
-        try {
-            const saved = localStorage.getItem(STORAGE_KEY);
-            if (!saved) {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(initialEntries));
-                return [...initialEntries];
-            }
-            const parsed = JSON.parse(saved);
-            return Array.isArray(parsed) ? parsed : [...initialEntries];
-        } catch (error) {
-            console.error("Erro ao carregar cadastros:", error);
-            return [...initialEntries];
-        }
+    function normalizeCloudRow(row) {
+        return {
+            id: String(row.id),
+            name: row.name,
+            price: row.price === null || row.price === undefined ? null : Number(row.price),
+            status: row.status || (row.price === null || row.price === undefined ? "indisponivel" : "disponivel")
+        };
     }
 
-    // =====================================
-    // SALVAR CADASTROS
-    // =====================================
-
-    function persist() {
+    function saveLocalCache() {
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
         } catch (error) {
-            console.error("Erro ao salvar cadastros:", error);
-            showToast("Não foi possível salvar os dados.");
+            console.warn("Cache local indisponível:", error);
+        }
+    }
+
+    async function seedInitialEntriesToCloud() {
+        if (isSeedingCloud) return entries;
+        isSeedingCloud = true;
+
+        try {
+            // Verifica novamente direto no banco para evitar duplicar se duas abas abrirem juntas
+            const checkRes = await fetch(`${SUPABASE_TABLE}?select=id&limit=1`, {
+                headers: supabaseHeaders
+            });
+            if (checkRes.ok) {
+                const existing = await checkRes.json();
+                if (Array.isArray(existing) && existing.length > 0) {
+                    const fullRes = await fetch(`${SUPABASE_TABLE}?select=*&order=name.asc`, {
+                        headers: supabaseHeaders
+                    });
+                    if (fullRes.ok) {
+                        const rows = await fullRes.json();
+                        return rows.map(normalizeCloudRow);
+                    }
+                }
+            }
+
+            const payload = initialEntries.map(item => ({
+                name: item.name,
+                price: item.price === null || item.price === undefined ? null : Number(item.price),
+                status: item.status || (item.price === null || item.price === undefined ? "indisponivel" : "disponivel")
+            }));
+
+            const seedRes = await fetch(SUPABASE_TABLE, {
+                method: "POST",
+                headers: supabaseHeaders,
+                body: JSON.stringify(payload)
+            });
+
+            if (!seedRes.ok) {
+                throw new Error(`Falha ao enviar lista inicial (${seedRes.status})`);
+            }
+
+            const insertedRows = await seedRes.json();
+            return insertedRows
+                .map(normalizeCloudRow)
+                .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+        } finally {
+            isSeedingCloud = false;
+        }
+    }
+
+    async function loadFromCloud() {
+        try {
+            const response = await fetch(`${SUPABASE_TABLE}?select=*&order=name.asc`, {
+                headers: supabaseHeaders
+            });
+
+            if (!response.ok) {
+                throw new Error(`Erro HTTP ${response.status}`);
+            }
+
+            const rows = await response.json();
+
+            if (Array.isArray(rows) && rows.length === 0) {
+                if (count) count.textContent = "Preparando tabela inicial na nuvem...";
+                entries = await seedInitialEntriesToCloud();
+            } else {
+                entries = Array.isArray(rows)
+                    ? rows.map(normalizeCloudRow).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
+                    : [...initialEntries];
+            }
+
+            saveLocalCache();
+        } catch (error) {
+            console.error("Erro ao carregar dados do Supabase:", error);
+            try {
+                const saved = localStorage.getItem(STORAGE_KEY);
+                entries = saved ? JSON.parse(saved) : [...initialEntries];
+            } catch (_) {
+                entries = [...initialEntries];
+            }
+            showToast("Sem conexão com a nuvem no momento. Exibindo cópia local.");
+        }
+    }
+
+    async function createInCloud(itemData) {
+        const response = await fetch(SUPABASE_TABLE, {
+            method: "POST",
+            headers: supabaseHeaders,
+            body: JSON.stringify({
+                name: itemData.name,
+                price: itemData.price,
+                status: itemData.status
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error(`Erro ao salvar no Supabase (${response.status})`);
+        }
+
+        const [createdRow] = await response.json();
+        return normalizeCloudRow(createdRow);
+    }
+
+    async function updateInCloud(id, itemData) {
+        const response = await fetch(`${SUPABASE_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            headers: supabaseHeaders,
+            body: JSON.stringify({
+                name: itemData.name,
+                price: itemData.price,
+                status: itemData.status
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error(`Erro ao atualizar no Supabase (${response.status})`);
+        }
+
+        const [updatedRow] = await response.json();
+        return updatedRow ? normalizeCloudRow(updatedRow) : { id: String(id), ...itemData };
+    }
+
+    async function deleteInCloud(id) {
+        const response = await fetch(`${SUPABASE_TABLE}?id=eq.${encodeURIComponent(id)}`, {
+            method: "DELETE",
+            headers: supabaseHeaders
+        });
+
+        if (!response.ok) {
+            throw new Error(`Erro ao excluir no Supabase (${response.status})`);
         }
     }
 
@@ -622,22 +753,30 @@
     // EXCLUIR LOCAL
     // =====================================
 
-    function removeItem(id) {
-        const item = entries.find(entry => entry.id === id);
+    async function removeItem(id) {
+        const item = entries.find(entry => String(entry.id) === String(id));
         if (!item) return;
 
         const confirmation = confirm(`Excluir o cadastro de "${item.name}"?`);
         if (!confirmation) return;
 
-        entries = entries.filter(entry => entry.id !== id);
-        persist();
-        render();
+        try {
+            showToast("Excluindo...");
+            await deleteInCloud(id);
 
-        if (editingId === id) {
-            closeFormPanel();
+            entries = entries.filter(entry => String(entry.id) !== String(id));
+            saveLocalCache();
+            render();
+
+            if (String(editingId) === String(id)) {
+                closeFormPanel();
+            }
+
+            showToast("Cadastro excluído.");
+        } catch (error) {
+            console.error("Erro ao excluir local:", error);
+            showToast("Erro ao excluir na nuvem. Tente novamente.");
         }
-
-        showToast("Cadastro excluído.");
     }
 
     // =====================================
@@ -679,7 +818,7 @@
     // =====================================
 
     if (form) {
-        form.addEventListener("submit", event => {
+        form.addEventListener("submit", async event => {
             event.preventDefault();
 
             if (!isAdmin) {
@@ -710,7 +849,7 @@
 
             const duplicate = entries.find(item =>
                 normalize(item.name) === normalize(name) &&
-                item.id !== editingId
+                String(item.id) !== String(editingId)
             );
 
             if (duplicate) {
@@ -718,34 +857,45 @@
                 return;
             }
 
-            if (editingId !== null) {
-                entries = entries.map(item =>
-                    item.id === editingId
-                        ? {
-                            ...item,
-                            name,
-                            price: finalPrice,
-                            status: selectedStatus
-                        }
-                        : item
-                );
-                showToast("Cadastro atualizado.");
-            } else {
-                const newItem = {
-                    id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-                    name,
-                    price: finalPrice,
-                    status: selectedStatus
-                };
-                entries.push(newItem);
-                showToast("Local cadastrado com sucesso.");
+            if (saveBtn) saveBtn.disabled = true;
+
+            try {
+                if (editingId !== null) {
+                    showToast("Salvando alteração...");
+                    const updatedItem = await updateInCloud(editingId, {
+                        name,
+                        price: finalPrice,
+                        status: selectedStatus
+                    });
+
+                    entries = entries.map(item =>
+                        String(item.id) === String(editingId) ? updatedItem : item
+                    );
+                    showToast("Cadastro atualizado para todos.");
+                } else {
+                    showToast("Salvando local...");
+                    const createdItem = await createInCloud({
+                        name,
+                        price: finalPrice,
+                        status: selectedStatus
+                    });
+
+                    entries.push(createdItem);
+                    showToast("Local cadastrado para todos.");
+                }
+
+                entries.sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+                saveLocalCache();
+                if (search) search.value = name;
+                render();
+
+                setTimeout(closeFormPanel, 650);
+            } catch (error) {
+                console.error("Erro ao salvar local:", error);
+                showToast("Erro ao salvar na nuvem. Tente novamente.");
+            } finally {
+                if (saveBtn) saveBtn.disabled = false;
             }
-
-            persist();
-            if (search) search.value = name;
-            render();
-
-            setTimeout(closeFormPanel, 650);
         });
     }
 
@@ -753,5 +903,9 @@
     // INICIALIZAR SISTEMA
     // =====================================
 
-    updateAdminUI();
+    (async () => {
+        if (count) count.textContent = "Carregando tabela...";
+        await loadFromCloud();
+        updateAdminUI();
+    })();
 })();
